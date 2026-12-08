@@ -1,0 +1,13 @@
+name : CI/CD Pipeline
+
+on :
+  push:
+    branches: [???]
+    tags : [???]
+
+
+jobs:
+  test:
+    runs-on: ubuntu-lateast
+    steps:
+    - uses: actions/checkout@v4
