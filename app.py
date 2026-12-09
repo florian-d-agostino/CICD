@@ -5,7 +5,7 @@ app = Flask(__name__)
 
 def add(a, b):
     """Fonction métier simple, facile à tester."""
-    return a + b
+    return a - b
 
 
 @app.route("/")
