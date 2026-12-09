@@ -42,3 +42,21 @@ jobs:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+
+
+  notify:
+    needs: [test, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Envoyer la notification Google Chat
+        env:
+          WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}
+          TEST_RESULT: ${{ needs.test.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          COMMIT: ${{ github.sha }}
+          AUTEUR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$TEST_RESULT" = "success" ] && [ "$BUILD_RESULT" = "success" ]; then STATUT="SUCCES"; else STATUT="ECHEC"; fi
+          curl -s -X POST "$WEBHOOK" -H 'Content-Type: application/json' -d "{\"text\": \"Pipeline $STATUT\nCommit: $COMMIT\nAuteur: $AUTEUR\nTests: $TEST_RESULT\nBuild: $BUILD_RESULT\nLogs: $RUN_URL\"}"
