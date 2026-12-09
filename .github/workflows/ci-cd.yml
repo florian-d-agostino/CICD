@@ -2,8 +2,8 @@ name : CI/CD Pipeline
 
 on :
   push:
-    branches: [???]
-    tags : [???]
+    branches: [main]
+    tags : ["v*"]
 
 
 jobs:
