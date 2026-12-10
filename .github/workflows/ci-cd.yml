@@ -1,21 +1,31 @@
-name : CI/CD Pipeline
+name: CI/CD Pipeline
 
-on :
+on:
   push:
     branches: [main]
-    tags : ["v*"]
+    tags: ["v*"]
+
 
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      erreur: ${{ steps.resultat.outputs.erreur }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: pip install -r requirements.txt
-      - run: python -m pytest -v
+      - id: pytest
+        run: python -m pytest -v | tee resultat.txt
+      - id: resultat
+        if: failure()
+        run: echo "erreur=$(grep FAILED resultat.txt | head -n 1)" >> $GITHUB_OUTPUT
+
+
+
 
   build:
     needs: test
@@ -24,7 +34,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -44,19 +54,21 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
 
 
+
   notify:
     needs: [test, build]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Envoyer la notification Google Chat
+      - name: Webhook Google Chat
         env:
           WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}
           TEST_RESULT: ${{ needs.test.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          ERREUR: ${{ needs.test.outputs.erreur }}
           COMMIT: ${{ github.sha }}
           AUTEUR: ${{ github.actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ "$TEST_RESULT" = "success" ] && [ "$BUILD_RESULT" = "success" ]; then STATUT="SUCCES"; else STATUT="ECHEC"; fi
-          curl -s -X POST "$WEBHOOK" -H 'Content-Type: application/json' -d "{\"text\": \"Pipeline $STATUT\nCommit: $COMMIT\nAuteur: $AUTEUR\nTests: $TEST_RESULT\nBuild: $BUILD_RESULT\nLogs: $RUN_URL\"}"
+          curl -s -X POST "$WEBHOOK" -H 'Content-Type: application/json' -d "{\"text\": \"Pipeline $STATUT\nCommit: $COMMIT\nAuteur: $AUTEUR\nTests: $TEST_RESULT\nBuild: $BUILD_RESULT\nErreur: $ERREUR\nLogs: $RUN_URL\"}"

@@ -1,7 +1,7 @@
 from app import app, add
 
 
-def test_add():
+def ShouldReturn_5():
     assert add(2, 3) == 5
 
 
