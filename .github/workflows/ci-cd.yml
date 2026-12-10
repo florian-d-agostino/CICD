@@ -1,67 +1,104 @@
 name: CI/CD Pipeline
 
+# Déclencheurs : push sur main, tag v*, ou lancement manuel
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  workflow_dispatch:
 
+# Droits par défaut : lecture seule (le job build ajoute l'écriture)
+permissions:
+  contents: read
 
+# Variables communes à tout le fichier
+env:
+  IMAGE: ghcr.io/florian-d-agostino/cicd
+
+# Annule une exécution précédente sur la même branche si on repousse
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
-      erreur: ${{ steps.resultat.outputs.erreur }}
+      erreur: ${{ steps.pytest.outputs.erreur }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - name: Récupérer le code
+        uses: actions/checkout@v6
+
+      - name: Installer Python 3.13
+        uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt
-      - id: pytest
+          cache: pip   # garde les dépendances en cache entre les exécutions
+
+      - name: Installer les dépendances
+        run: pip install -r requirements.txt
+
+      - name: Lancer les tests
+        id: pytest
         shell: bash
-        run: python -m pytest -v | tee resultat.txt
-      - id: resultat
-        if: failure()
-        run: echo "erreur=$(grep FAILED resultat.txt | head -n 1)" >> $GITHUB_OUTPUT
+        run: |
+          # On désactive l'arrêt automatique pour récupérer le code de sortie de pytest
+          set +e
+          SORTIE=$(python -m pytest -v 2>&1)
+          CODE=$?
+          set -e
 
+          # Affiche la sortie complète dans les logs
+          echo "$SORTIE"
 
+          # Garde la ligne du premier test en échec, pour la notification
+          echo "erreur=$(echo "$SORTIE" | grep FAILED | head -n 1)" >> "$GITHUB_OUTPUT"
 
+          # Fait échouer l'étape si les tests ont échoué
+          exit $CODE
 
   build:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: docker/login-action@v3
+      - name: Récupérer le code
+        uses: actions/checkout@v6
+
+      - name: Connexion à GHCR
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
+
+      - name: Calculer les tags
+        id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/florian-d-agostino/cicd
+          images: ${{ env.IMAGE }}
           tags: |
             type=ref,event=branch
             type=ref,event=tag
-      - uses: docker/build-push-action@v6
+
+      - name: Construire et pousser l'image
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
 
-
-
   notify:
     needs: [test, build]
-    if: always()
+    if: always()   # s'exécute même en cas d'échec
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Webhook Google Chat
+      - name: Envoyer la notification Google Chat
         env:
           WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}
           TEST_RESULT: ${{ needs.test.result }}
@@ -71,5 +108,9 @@ jobs:
           AUTEUR: ${{ github.actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ "$TEST_RESULT" = "success" ] && [ "$BUILD_RESULT" = "success" ]; then STATUT="SUCCES"; else STATUT="ECHEC"; fi
+          if [ "$TEST_RESULT" = "success" ] && [ "$BUILD_RESULT" = "success" ]; then
+            STATUT="SUCCES"
+          else
+            STATUT="ECHEC"
+          fi
           curl -s -X POST "$WEBHOOK" -H 'Content-Type: application/json' -d "{\"text\": \"Pipeline $STATUT\nCommit: $COMMIT\nAuteur: $AUTEUR\nTests: $TEST_RESULT\nBuild: $BUILD_RESULT\nErreur: $ERREUR\nLogs: $RUN_URL\"}"
