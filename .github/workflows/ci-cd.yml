@@ -19,6 +19,7 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements.txt
       - id: pytest
+        shell: bash
         run: python -m pytest -v | tee resultat.txt
       - id: resultat
         if: failure()
